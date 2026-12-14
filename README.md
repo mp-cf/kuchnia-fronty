@@ -33,7 +33,7 @@ cp .env.example .env
 W pliku `.env` wpisz `OPENAI_API_KEY=sk-...` i uruchom ponownie `npm run dev`.
 Klucz zostaje na serwerze (`server/index.js`) i nie trafia do przeglądarki. Nie wstawiaj go do kodu frontendu.
 
-Serwer wywołuje `POST /v1/images/edits` (model `gpt-image-1`, możesz go zmienić zmienną `OPENAI_IMAGE_MODEL`).
+Serwer wywołuje `POST /v1/images/edits` i sam wybiera model: najpierw `OPENAI_IMAGE_MODEL` (jeśli ustawiony), potem najnowszy model `gpt-image*` dostępny dla Twojego klucza. Gdy OpenAI wycofa model, serwer przejdzie na kolejny.
 
 ### Produkcja
 
