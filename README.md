@@ -1,19 +1,11 @@
 # Nowe fronty – wizualizer kuchni
 
-Aplikacja React, w której użytkownik wgrywa zdjęcie swojej kuchni, zaznacza fronty
-i wybiera kolor z próbnika. Nowy kolor nakłada się na fronty od razu, z zachowaniem cieni, odblasków i krawędzi.
+Aplikacja React, w której użytkownik wgrywa zdjęcie swojej kuchni, wybiera kolor lub dekor drewna
+z próbnika i klika „Generuj”. Model obrazów OpenAI rozpoznaje fronty i przemalowuje je, zostawiając
+resztę kuchni bez zmian. Wygenerowane warianty zostają w zakładkach, więc łatwo je porównać.
 
-## Dwa tryby
-
-| | Podgląd (domyślny) | Wizualizacja AI (opcjonalna) |
-|---|---|---|
-| Potrzebny klucz | **nie** | tak – `OPENAI_API_KEY` |
-| Szybkość | natychmiast | ok. 20–60 s |
-| Koszt | 0 zł | płatne za każde zdjęcie wg cennika OpenAI |
-| Zaznaczanie frontów | ręcznie (wielokąt, różdżka, pędzel) | niepotrzebne, maska jest tylko wskazówką |
-| Jakość | realistyczne przebarwienie istniejących frontów | fotorealistycznie przerysowane fronty, ale AI potrafi zmienić drobne szczegóły |
-
-Podgląd działa w całości w przeglądarce (canvas + przestrzeń barw CIELAB) i zdjęcie nigdzie nie jest wysyłane.
+Aplikacja wymaga klucza `OPENAI_API_KEY` na serwerze. Każde wygenerowanie jest płatne według cennika OpenAI
+i trwa zwykle 20–60 s. Przy dekorach drewna do OpenAI wysyłana jest też próbka tekstury jako wzór.
 
 ## Uruchomienie
 
@@ -24,7 +16,7 @@ npm run dev
 
 Frontend: http://localhost:5173 (Vite), API: http://localhost:8787.
 
-### Włączenie trybu AI
+### Klucz OpenAI
 
 ```bash
 cp .env.example .env
@@ -47,12 +39,6 @@ npm start
 ## Struktura
 
 - `src/swatches.js` – próbnik kolorów (dodanie koloru = nowy obiekt w tablicy)
-- `src/colorUtils.js` – konwersje RGB↔Lab, algorytm przemalowania, różdżka (flood fill)
-- `src/App.jsx` – interfejs, narzędzia zaznaczania, cofanie, pobieranie PNG, wywołanie AI
+- `public/textures/` – zdjęcia dekorów drewna
+- `src/App.jsx` – interfejs: wgrywanie zdjęcia, próbnik, generowanie, porównanie wariantów, pobieranie
 - `server/index.js` – backend (proxy do OpenAI z kluczem po stronie serwera)
-
-## Pomysły na dalszy rozwój
-
-- Automatyczne wykrywanie frontów (np. model segmentacji SAM w przeglądarce albo przez API), żeby użytkownik nie musiał nic zaznaczać.
-- Fronty drewnopodobne: nakładanie tekstury zamiast jednolitego koloru.
-- Próbnik pobierany z katalogu producenta frontów (kolory, nazwy, ceny).

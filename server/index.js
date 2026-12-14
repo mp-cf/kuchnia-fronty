@@ -1,5 +1,5 @@
 // Mały backend, który trzyma klucz OpenAI po stronie serwera.
-// Przeglądarka wysyła zdjęcie (+ opcjonalną maskę), serwer woła
+// Przeglądarka wysyła zdjęcie (+ próbkę dekoru drewna), serwer woła
 // OpenAI Images API (edycja obrazu) i odsyła gotową wizualizację.
 import 'dotenv/config'
 import express from 'express'
@@ -59,6 +59,8 @@ app.get('/api/status', (_req, res) => {
   res.json({ aiEnabled: Boolean(API_KEY) })
 })
 
+const fileName = (base, dataUrl) => `${base}.${/^data:image\/(png|webp)/.exec(dataUrl)?.[1] || 'jpg'}`
+
 const dataUrlToBlob = (dataUrl) => {
   const [meta, b64] = dataUrl.split(',')
   const type = /data:(.*?);base64/.exec(meta)?.[1] || 'image/png'
@@ -92,20 +94,19 @@ const buildPrompt = (colorName, hex, { withReference, grain } = {}) =>
 // parametry opcjonalne – jeśli model któregoś nie zna, ponawiamy bez niego
 const OPTIONAL = ['input_fidelity', 'quality', 'size']
 
-async function callOpenAI({ model, image, mask, reference, prompt, params }) {
+async function callOpenAI({ model, image, reference, prompt, params }) {
   const form = new FormData()
   form.append('model', model)
   form.append('prompt', prompt)
   form.append('n', '1')
   for (const [k, v] of Object.entries(params)) form.append(k, v)
   if (reference) {
-    // kilka obrazów: pierwszy to edytowane zdjęcie (do niego odnosi się maska), drugi – wzór dekoru
-    form.append('image[]', dataUrlToBlob(image), 'kitchen.png')
+    // kilka obrazów: pierwszy to edytowane zdjęcie, drugi – wzór dekoru
+    form.append('image[]', dataUrlToBlob(image), fileName('kitchen', image))
     form.append('image[]', dataUrlToBlob(reference), 'decor.jpg')
   } else {
-    form.append('image', dataUrlToBlob(image), 'kitchen.png')
+    form.append('image', dataUrlToBlob(image), fileName('kitchen', image))
   }
-  if (mask) form.append('mask', dataUrlToBlob(mask), 'mask.png')
 
   const r = await fetch(`${OPENAI}/images/edits`, {
     method: 'POST',
@@ -123,7 +124,7 @@ const isModelMissing = (r) =>
 
 app.post('/api/recolor', async (req, res) => {
   if (!API_KEY) return res.status(503).json({ error: 'Brak OPENAI_API_KEY na serwerze.' })
-  const { image, mask, colorName, hex, width, height, grain } = req.body || {}
+  const { image, colorName, hex, width, height, grain } = req.body || {}
   const originalReference = req.body?.reference || null
   let reference = originalReference
   if (!image || !hex) return res.status(400).json({ error: 'Brak zdjęcia lub koloru.' })
@@ -136,18 +137,18 @@ app.post('/api/recolor', async (req, res) => {
     for (const model of candidates) {
       reference = originalReference // każdy model próbujemy najpierw ze wzorem dekoru
       const params = { size: pickSize(width || 3, height || 2), quality: QUALITY, input_fidelity: 'high' }
-      let r = await callOpenAI({ model, image, mask, reference, prompt: promptFor(), params })
+      let r = await callOpenAI({ model, image, reference, prompt: promptFor(), params })
       // model nie przyjmuje drugiego obrazu – próbujemy z samym opisem dekoru
       if (!r.ok && r.status === 400 && reference && /image/i.test(r.message) && !isModelMissing(r)) {
         reference = null
-        r = await callOpenAI({ model, image, mask, reference, prompt: promptFor(), params })
+        r = await callOpenAI({ model, image, reference, prompt: promptFor(), params })
       }
       // usuń parametr, którego model nie obsługuje, i spróbuj jeszcze raz
       for (let i = 0; i < OPTIONAL.length && !r.ok && r.status === 400; i++) {
         const bad = OPTIONAL.find((p) => p in params && r.message.includes(p))
         if (!bad) break
         delete params[bad]
-        r = await callOpenAI({ model, image, mask, reference, prompt: promptFor(), params })
+        r = await callOpenAI({ model, image, reference, prompt: promptFor(), params })
       }
       last = r
       if (r.ok) {

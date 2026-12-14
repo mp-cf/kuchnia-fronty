@@ -41,7 +41,6 @@
 /* ---------- przyciski ---------- */
 button.primary,
 button.ghost,
-.tools button,
 .view-tabs > button:not(.ghost) {
   border-radius: 10px;
   border: 1px solid var(--line);
@@ -51,8 +50,7 @@ button.ghost,
   font-weight: 500;
   transition: background 0.15s, border-color 0.15s;
 }
-button.ghost:hover:not(:disabled),
-.tools button:hover {
+button.ghost:hover:not(:disabled) {
   border-color: #c9c1b5;
   background: #faf8f4;
 }
@@ -165,36 +163,11 @@ button.small {
   background: #ece7df;
   user-select: none;
 }
-.canvas-wrap canvas,
 .canvas-wrap img {
   display: block;
   width: 100%;
   height: auto;
-  touch-action: none;
 }
-canvas.tool-polygon,
-canvas.tool-wand {
-  cursor: crosshair;
-}
-canvas.tool-brush,
-canvas.tool-eraser {
-  cursor: none;
-}
-.hint-bubble {
-  position: absolute;
-  left: 50%;
-  bottom: 16px;
-  transform: translateX(-50%);
-  background: rgba(35, 33, 30, 0.85);
-  color: #fff;
-  padding: 9px 14px;
-  border-radius: 10px;
-  font-size: 14px;
-  pointer-events: none;
-  text-align: center;
-  max-width: 90%;
-}
-
 /* ---------- panel boczny ---------- */
 .panel {
   display: flex;
@@ -230,55 +203,12 @@ canvas.tool-eraser {
   color: #fff;
   font-size: 12px;
 }
-.tools {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
-}
-.tools button {
-  padding: 8px 4px;
-  font-size: 13px;
-}
-.tools button.active {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: #fff;
-}
 .hint {
   font-size: 13px;
   color: var(--muted);
   line-height: 1.45;
   margin: 10px 0;
 }
-.row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 10px;
-  flex-wrap: wrap;
-}
-.check {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  margin-left: auto;
-}
-.slider {
-  display: block;
-  font-size: 13px;
-  margin: 12px 0 6px;
-}
-.slider span {
-  float: right;
-  color: var(--muted);
-}
-.slider input {
-  width: 100%;
-  accent-color: var(--accent);
-  margin-top: 6px;
-}
-
 /* ---------- swatche ---------- */
 .swatches {
   display: grid;
@@ -298,7 +228,10 @@ canvas.tool-eraser {
   cursor: pointer;
   transition: border-color 0.15s, transform 0.1s;
 }
-.swatch:hover {
+.swatch:disabled {
+  cursor: wait;
+}
+.swatch:hover:not(:disabled) {
   transform: translateY(-1px);
 }
 .swatch.active {
@@ -350,13 +283,6 @@ canvas.tool-eraser {
     transform: rotate(360deg);
   }
 }
-@media (max-width: 600px) {
-  .hint-bubble {
-    font-size: 12px;
-    padding: 6px 10px;
-    bottom: 8px;
-  }
-}
 
 /* ---------- kierunek słojów ---------- */
 .seg {
@@ -380,4 +306,28 @@ canvas.tool-eraser {
   background: var(--ink);
   border-color: var(--ink);
   color: #fff;
+}
+
+/* ---------- generowanie ---------- */
+.loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: rgba(35, 33, 30, 0.55);
+  color: #fff;
+  font-size: 14px;
+  text-align: center;
+  padding: 16px;
+}
+.loading b {
+  font-size: 16px;
+}
+.spinner.big {
+  width: 36px;
+  height: 36px;
+  border-width: 3px;
 }
