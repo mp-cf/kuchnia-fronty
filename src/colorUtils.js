@@ -165,3 +165,66 @@ export function floodSelect(src, x, y, tolerance) {
   }
   return sel
 }
+
+// Y (luminancja liniowa) z L*
+const lToY = (L) => fInv((L + 16) / 116)
+
+// tablica liniowe 0..1 -> sRGB 0..255 (4096 kroków)
+const TO_SRGB = new Uint8ClampedArray(4097)
+for (let i = 0; i <= 4096; i++) TO_SRGB[i] = linearToSrgb(i / 4096)
+
+/** średnia jasność L* zaznaczonego obszaru */
+function maskMeanL(lightness, maskAlpha) {
+  let sum = 0
+  let n = 0
+  for (let p = 0; p < maskAlpha.length; p++) {
+    if (maskAlpha[p] > 128) {
+      sum += lightness[p]
+      n++
+    }
+  }
+  return n ? sum / n : null
+}
+
+/**
+ * Nakłada dekor (np. drewno) na zaznaczone fronty.
+ * `tex` to ImageData tekstury o rozmiarze zdjęcia (już ułożonej i przeskalowanej).
+ * Z tekstury bierzemy kolor i usłojenie, a ze zdjęcia – cienie i odblaski.
+ */
+export function retexture(src, lightness, maskAlpha, tex, texHex, opts = {}) {
+  const contrast = opts.contrast ?? 0.85
+  const { width, height, data } = src
+  const out = new ImageData(new Uint8ClampedArray(data), width, height)
+  const o = out.data
+  const t = tex.data
+  const meanL = maskMeanL(lightness, maskAlpha)
+  if (meanL === null) return out
+
+  const [hr, hg, hb] = hexToRgb(texHex)
+  const baseL = rgbToLab(hr, hg, hb)[0] // średnia jasność dekoru
+  const baseY = lToY(baseL)
+  const headroomUp = Math.max(4, 100 - baseL)
+  const headroomDown = Math.max(4, baseL)
+  const cache = new Map()
+
+  for (let p = 0, i = 0; p < maskAlpha.length; p++, i += 4) {
+    const m = maskAlpha[p]
+    if (!m) continue
+    let d = (lightness[p] - meanL) * contrast
+    d = d >= 0 ? headroomUp * Math.tanh(d / headroomUp) : headroomDown * Math.tanh(d / headroomDown)
+    const key = Math.round(d * 4)
+    let k = cache.get(key)
+    if (k === undefined) {
+      k = lToY(Math.max(0, Math.min(100, baseL + key / 4))) / baseY
+      cache.set(key, k)
+    }
+    const a = m / 255
+    const r = TO_SRGB[Math.min(4096, (LIN[t[i]] * k * 4096) | 0)]
+    const g = TO_SRGB[Math.min(4096, (LIN[t[i + 1]] * k * 4096) | 0)]
+    const b = TO_SRGB[Math.min(4096, (LIN[t[i + 2]] * k * 4096) | 0)]
+    o[i] = data[i] + (r - data[i]) * a
+    o[i + 1] = data[i + 1] + (g - data[i + 1]) * a
+    o[i + 2] = data[i + 2] + (b - data[i + 2]) * a
+  }
+  return out
+}

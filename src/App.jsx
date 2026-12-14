@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { SWATCHES } from './swatches.js'
-import { computeLightness, floodSelect, recolor } from './colorUtils.js'
+import { computeLightness, floodSelect, recolor, retexture } from './colorUtils.js'
 import './App.css'
 
 const MAX_SIDE = 1600 // większe zdjęcia skalujemy – szybciej i wystarczająco ostro
@@ -21,14 +21,59 @@ const makeCanvas = (w, h) => {
   return c
 }
 
+const loadImage = (src) =>
+  new Promise((resolve, reject) => {
+    const img = new Image()
+    img.onload = () => resolve(img)
+    img.onerror = reject
+    img.src = src
+  })
+
+/**
+ * Układa dekor na całym kadrze: skala względem dłuższego boku zdjęcia,
+ * słoje pionowo lub poziomo, kafle odbijane lustrzanie (bez widocznych szwów).
+ */
+function buildTexture(img, w, h, grain, scale) {
+  const vertical = grain === 'vertical'
+  // dłuższy bok tekstury = kierunek słojów
+  const along = Math.max(w, h) * scale
+  const k = along / img.width
+  const tw = Math.max(8, Math.round(img.width * k))
+  const th = Math.max(8, Math.round(img.height * k))
+  // kafel 2x2 z lustrzanymi odbiciami
+  const tile = makeCanvas(tw * 2, th * 2)
+  const t = tile.getContext('2d')
+  for (const [fx, fy] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+    t.save()
+    t.translate(fx === 1 ? 0 : tw * 2, fy === 1 ? 0 : th * 2)
+    t.scale(fx, fy)
+    t.drawImage(img, 0, 0, tw, th)
+    t.restore()
+  }
+  const out = makeCanvas(w, h)
+  const ctx = out.getContext('2d', { willReadFrequently: true })
+  const pattern = ctx.createPattern(tile, 'repeat')
+  ctx.save()
+  if (vertical) {
+    ctx.translate(w, 0)
+    ctx.rotate(Math.PI / 2)
+  }
+  ctx.fillStyle = pattern
+  ctx.fillRect(0, 0, vertical ? h : w, vertical ? w : h)
+  ctx.restore()
+  return ctx.getImageData(0, 0, w, h)
+}
+
 export default function App() {
   const [hasImage, setHasImage] = useState(false)
   const [tool, setTool] = useState('polygon')
   const [brushSize, setBrushSize] = useState(40)
   const [tolerance, setTolerance] = useState(14)
   const [contrast, setContrast] = useState(0.85)
-  const [swatchId, setSwatchId] = useState(SWATCHES[2].id)
-  const [customHex, setCustomHex] = useState('#B5654A')
+  const [swatchId, setSwatchId] = useState(SWATCHES[3].id)
+  const [grain, setGrain] = useState('vertical') // kierunek słojów
+  const [grainScale, setGrainScale] = useState(1)
+  const [texReady, setTexReady] = useState(0)
   const [showMask, setShowMask] = useState(true)
   const [showOriginal, setShowOriginal] = useState(false)
   const [maskVersion, setMaskVersion] = useState(0)
@@ -54,11 +99,22 @@ export default function App() {
   const drawing = useRef(null)
   const poly = useRef([])
   const cursor = useRef(null)
+  const texImages = useRef({}) // id -> HTMLImageElement
+  const texCache = useRef({ key: '', data: null })
 
-  const swatch =
-    swatchId === 'custom'
-      ? { id: 'custom', name: 'Własny kolor', hex: customHex, finish: 'matowy', aiName: `color ${customHex}, matte` }
-      : SWATCHES.find((s) => s.id === swatchId)
+  const swatch = SWATCHES.find((s) => s.id === swatchId)
+
+  // ---------- wczytanie tekstur drewna (w tle) ----------
+  useEffect(() => {
+    SWATCHES.filter((s) => s.texture).forEach((s) => {
+      loadImage(s.texture)
+        .then((img) => {
+          texImages.current[s.id] = img
+          setTexReady((n) => n + 1)
+        })
+        .catch(() => console.warn('Nie udało się wczytać tekstury', s.texture))
+    })
+  }, [])
 
   // ---------- czy backend z kluczem OpenAI działa ----------
   useEffect(() => {
@@ -140,13 +196,25 @@ export default function App() {
       if (md[i] > 128) any = true
     }
     setHasMask(any)
-    const out = recolor(srcData.current, lightness.current, alpha, swatch.hex, {
-      contrast,
-      gloss: swatch.finish === 'satynowy' ? 0.25 : swatch.finish === 'połysk' ? 0.6 : 0,
-    })
+    let out
+    if (swatch.texture) {
+      const img = texImages.current[swatch.id]
+      if (!img) return // tekstura jeszcze się wczytuje – przeliczymy po wczytaniu
+      const key = `${swatch.id}|${grain}|${grainScale}|${w}x${h}|${imageId}`
+      if (texCache.current.key !== key) {
+        texCache.current = { key, data: buildTexture(img, w, h, grain, grainScale) }
+      }
+      out = retexture(srcData.current, lightness.current, alpha, texCache.current.data, swatch.hex, { contrast })
+    } else {
+      out = recolor(srcData.current, lightness.current, alpha, swatch.hex, {
+        contrast,
+        gloss: swatch.finish === 'satynowy' ? 0.25 : swatch.finish === 'połysk' ? 0.6 : 0,
+      })
+    }
     resultCanvas.current.getContext('2d').putImageData(out, 0, 0)
     redraw()
-  }, [swatch.hex, swatch.finish, contrast, redraw])
+    // texReady w zależnościach: przelicz, gdy dociągnie się tekstura
+  }, [swatch.id, swatch.hex, swatch.finish, swatch.texture, grain, grainScale, imageId, texReady, contrast, redraw])
 
   useEffect(() => {
     updateResult()
@@ -385,6 +453,16 @@ export default function App() {
         mask = m.toDataURL('image/png')
       }
 
+      // dla dekoru drewna wysyłamy też próbkę tekstury jako wzór dla AI
+      let reference = null
+      if (swatch.texture) {
+        const tex = await loadImage(swatch.texture)
+        const tk = Math.min(1, 1024 / Math.max(tex.width, tex.height))
+        const tc = makeCanvas(Math.round(tex.width * tk), Math.round(tex.height * tk))
+        tc.getContext('2d').drawImage(tex, 0, 0, tc.width, tc.height)
+        reference = tc.toDataURL('image/jpeg', 0.9)
+      }
+
       const res = await fetch('/api/recolor', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -393,6 +471,8 @@ export default function App() {
           mask,
           colorName: swatch.aiName,
           hex: swatch.hex,
+          reference,
+          grain: swatch.texture ? grain : null,
           width: aw,
           height: ah,
         }),
@@ -545,7 +625,7 @@ export default function App() {
             </div>
 
             <div className="card">
-              <h3><span className="num">2</span> Wybierz kolor frontów</h3>
+              <h3><span className="num">2</span> Wybierz kolor lub dekor frontów</h3>
               <div className="swatches">
                 {SWATCHES.map((s) => (
                   <button
@@ -554,27 +634,32 @@ export default function App() {
                     onClick={() => setSwatchId(s.id)}
                     title={`${s.name} (${s.hex})`}
                   >
-                    <span className="chip" style={{ background: s.hex }} />
+                    <span
+                      className="chip"
+                      style={s.texture ? { backgroundImage: `url(${s.texture})`, backgroundColor: s.hex } : { background: s.hex }}
+                    />
                     <span className="sw-name">{s.name}</span>
                     <span className="sw-meta">{s.finish}</span>
                   </button>
                 ))}
-                <label className={`swatch ${swatchId === 'custom' ? 'active' : ''}`} title="Własny kolor">
-                  <span className="chip custom" style={{ background: customHex }}>
-                    <input
-                      type="color"
-                      value={customHex}
-                      onChange={(e) => {
-                        setCustomHex(e.target.value)
-                        setSwatchId('custom')
-                      }}
-                      onClick={() => setSwatchId('custom')}
-                    />
-                  </span>
-                  <span className="sw-name">Własny</span>
-                  <span className="sw-meta">{customHex}</span>
-                </label>
               </div>
+              {swatch.texture && (
+                <>
+                  <div className="seg" role="group" aria-label="Kierunek słojów">
+                    <span>Słoje</span>
+                    <button className={grain === 'vertical' ? 'active' : ''} onClick={() => setGrain('vertical')}>
+                      Pionowo
+                    </button>
+                    <button className={grain === 'horizontal' ? 'active' : ''} onClick={() => setGrain('horizontal')}>
+                      Poziomo
+                    </button>
+                  </div>
+                  <label className="slider">
+                    Wielkość usłojenia <span>{Math.round(grainScale * 100)}%</span>
+                    <input type="range" min="0.4" max="2" step="0.05" value={grainScale} onChange={(e) => setGrainScale(+e.target.value)} />
+                  </label>
+                </>
+              )}
               <label className="slider">
                 Zachowanie cieni i faktury <span>{Math.round(contrast * 100)}%</span>
                 <input type="range" min="0.3" max="1.3" step="0.05" value={contrast} onChange={(e) => setContrast(+e.target.value)} />

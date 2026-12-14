@@ -73,26 +73,38 @@ const pickSize = (w, h) => {
   return '1024x1024'
 }
 
-const buildPrompt = (colorName, hex) =>
+const buildPrompt = (colorName, hex, { withReference, grain } = {}) =>
   [
     `Photorealistic edit of this kitchen photo: repaint ONLY the kitchen cabinet fronts`,
     `(cabinet doors, drawer fronts, tall unit doors, and visible cabinet side panels) in ${colorName} (${hex}).`,
+    withReference
+      ? `Use the wood decor from the second (reference) image exactly: same tone, grain pattern and texture. Do not copy anything else from it.`
+      : '',
+    grain ? `The wood grain runs ${grain === 'vertical' ? 'vertically' : 'horizontally'} on every front.` : '',
     `Keep exactly the same: room layout, camera angle and perspective, cabinet sizes and door divisions,`,
     `handles and knobs, countertop, backsplash, walls, floor, appliances, sink, decorations and lighting.`,
     `The new color must react naturally to the existing light: keep shadows, reflections and edges.`,
     `Do not add or remove any objects. Do not change anything that is not a cabinet front.`,
-  ].join(' ')
+  ]
+    .filter(Boolean)
+    .join(' ')
 
 // parametry opcjonalne – jeśli model któregoś nie zna, ponawiamy bez niego
 const OPTIONAL = ['input_fidelity', 'quality', 'size']
 
-async function callOpenAI({ model, image, mask, prompt, params }) {
+async function callOpenAI({ model, image, mask, reference, prompt, params }) {
   const form = new FormData()
   form.append('model', model)
   form.append('prompt', prompt)
   form.append('n', '1')
   for (const [k, v] of Object.entries(params)) form.append(k, v)
-  form.append('image', dataUrlToBlob(image), 'kitchen.png')
+  if (reference) {
+    // kilka obrazów: pierwszy to edytowane zdjęcie (do niego odnosi się maska), drugi – wzór dekoru
+    form.append('image[]', dataUrlToBlob(image), 'kitchen.png')
+    form.append('image[]', dataUrlToBlob(reference), 'decor.jpg')
+  } else {
+    form.append('image', dataUrlToBlob(image), 'kitchen.png')
+  }
   if (mask) form.append('mask', dataUrlToBlob(mask), 'mask.png')
 
   const r = await fetch(`${OPENAI}/images/edits`, {
@@ -111,23 +123,31 @@ const isModelMissing = (r) =>
 
 app.post('/api/recolor', async (req, res) => {
   if (!API_KEY) return res.status(503).json({ error: 'Brak OPENAI_API_KEY na serwerze.' })
-  const { image, mask, colorName, hex, width, height } = req.body || {}
+  const { image, mask, colorName, hex, width, height, grain } = req.body || {}
+  const originalReference = req.body?.reference || null
+  let reference = originalReference
   if (!image || !hex) return res.status(400).json({ error: 'Brak zdjęcia lub koloru.' })
 
   try {
-    const prompt = buildPrompt(colorName || hex, hex)
+    const promptFor = () => buildPrompt(colorName || hex, hex, { withReference: Boolean(reference), grain })
     const candidates = await getModelCandidates()
     let last = null
 
     for (const model of candidates) {
+      reference = originalReference // każdy model próbujemy najpierw ze wzorem dekoru
       const params = { size: pickSize(width || 3, height || 2), quality: QUALITY, input_fidelity: 'high' }
-      let r = await callOpenAI({ model, image, mask, prompt, params })
+      let r = await callOpenAI({ model, image, mask, reference, prompt: promptFor(), params })
+      // model nie przyjmuje drugiego obrazu – próbujemy z samym opisem dekoru
+      if (!r.ok && r.status === 400 && reference && /image/i.test(r.message) && !isModelMissing(r)) {
+        reference = null
+        r = await callOpenAI({ model, image, mask, reference, prompt: promptFor(), params })
+      }
       // usuń parametr, którego model nie obsługuje, i spróbuj jeszcze raz
       for (let i = 0; i < OPTIONAL.length && !r.ok && r.status === 400; i++) {
         const bad = OPTIONAL.find((p) => p in params && r.message.includes(p))
         if (!bad) break
         delete params[bad]
-        r = await callOpenAI({ model, image, mask, prompt, params })
+        r = await callOpenAI({ model, image, mask, reference, prompt: promptFor(), params })
       }
       last = r
       if (r.ok) {
